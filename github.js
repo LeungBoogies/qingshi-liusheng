@@ -68,8 +68,7 @@ async function online(text) {
   }
   return false;
 }
-const [owner] = repo.split('/');
-const keyPage = `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent('Karaoke site')}&description=${encodeURIComponent('Lets the Manage page save songs')}&target_name=${owner}&expires_in=365&contents=write`;
+const keyPage = `https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent('Karaoke site')}&description=${encodeURIComponent('Lets the Manage page save songs')}&expires_in=365&contents=write`;
 
 self.GitHubSite = { repo, keyPage, get on() { return !!(repo && key) }, connect, forget, save, online, latest: () => songsAt(BRANCH) };
 }
