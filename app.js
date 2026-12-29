@@ -137,7 +137,7 @@ function nav() {
   $('#tools').innerHTML = canEdit ? `<a class="nav" href="#manage" ${view === 'manage' ? 'aria-current="page"' : ''}>Manage</a>` : '';
 }
 function drawMain(soft) {
-  nav(); document.body.dataset.view = view === 'learn' ? 'learn' : 'page'; if (view === 'learn') return drawLearn(soft); if (view === 'manage') { if (canEdit) { if (!soft || !$('.adm')) drawAdmin(); else admSide() } else if (GH.repo) drawKey(); else $('#main').innerHTML = '<p class="empty">Only editors can manage songs.</p>'; return }
+  nav(); document.body.dataset.view = view === 'learn' ? 'learn' : 'page'; if (view === 'learn') return drawLearn(soft); if (view === 'manage') { if (canEdit) { if (easy() && !D) { if (!soft || !$('#easy')) drawEasy(); else easyList() } else if (!soft || !$('.adm')) drawAdmin(); else admSide() } else if (GH.repo) drawKey(); else $('#main').innerHTML = '<p class="empty">Only editors can manage songs.</p>'; return }
   const m = $('#main'), y = m.scrollTop;
   if (view === 'queue') {
     const q = queue.map(song), P = Object.entries(lists);
@@ -152,24 +152,74 @@ function drawMain(soft) {
 /* ---------- manage ---------- */
 function drawKey() {
   if ($('#ghkey')) return;
-  $('#main').innerHTML = `<div class="wrap"><h1>Manage songs</h1><p class="note">Only the owner of this site can change it. To add songs from this browser, connect it once with a GitHub key.</p>
-  <ol class="how"><li><a href="${esc(GH.keyPage)}" target="_blank" rel="noopener">Open the key page on GitHub</a>. The name and the permission are filled in.</li><li>Under Repository access, choose <b>Only select repositories</b> and pick <b>${esc(GH.repo.split('/')[1])}</b>.</li><li>Check that Contents says <b>Read and write</b>, then press Generate token.</li><li>Copy the key and paste it here.</li></ol>
-  <form id="ghkey"><label>GitHub key<input id="ghtoken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required></label><button class="solid">Connect</button></form>
-  <p class="note">The key is kept in this browser and sent only to GitHub. Do this on your own computer only.</p></div>`;
+  $('#main').innerHTML = `<div class="wrap"><h1>Unlock this page</h1><p class="note">Paste your key once. This browser remembers it, so next time the page opens straight away.</p>
+  <form id="ghkey"><label>Your key<input id="ghtoken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required></label><button class="solid">Unlock</button></form>
+  <details class="how"><summary>I don’t have a key</summary><ol><li><a href="${esc(GH.keyPage)}" target="_blank" rel="noopener">Open this GitHub page</a>. Most of it is filled in.</li><li>Under Repository access, choose <b>Only select repositories</b> and pick <b>${esc(GH.repo.split('/')[1])}</b>.</li><li>Press Generate token at the bottom, copy the key and paste it above.</li></ol><p>The key is kept in this browser and sent only to GitHub. Use your own computer.</p></details></div>`;
 }
 async function connect(f) {
   const b = $('button', f), k = $('#ghtoken'); b.disabled = true; b.textContent = 'Checking…';
-  try { await GH.connect(k.value); k.value = ''; await owner(); toast('Connected') } catch (e) { b.disabled = false; b.textContent = 'Connect'; toast(e?.message || 'Could not connect') }
+  try { await GH.connect(k.value); k.value = ''; await owner(); toast('Unlocked') } catch (e) { b.disabled = false; b.textContent = 'Unlock'; toast(e?.message || 'Could not connect') }
 }
 // The owner edits the newest list on GitHub, which can be a minute ahead of the public page.
 async function owner() { const d = await GH.latest(); base = d.songs; lists = d.lists || {}; canEdit = true; refresh() }
+
+/* ---------- the simple screen: one MP3, the words, one button ---------- */
+const easy = () => GH.on && !LOCAL;
+const FIT = .35; // share of words that must match on the first listen. Measured: right lyrics .67 to .91, wrong lyrics .10
+const empty = () => ({ title: '', text: '', file: null, step: '', part: 0, error: '', made: null, done: null });
+let E = empty();
+const same = s => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+const known = title => title.trim() ? all().find(s => same(s.title) === same(title)) : null;
+function drawEasy() {
+  const m = $('#main'), y = m.scrollTop; let top;
+  if (E.step) top = `<h1 lang="zh">${esc(E.title)}</h1><p id="estep" role="status">${esc(E.step)}</p><progress id="epart" max="1" value="${E.part}"></progress><p class="note">This takes about 3 to 7 minutes. Keep this page open.</p>`;
+  else if (E.done) {
+    const u = E.done.lyrics.filter(l => l.u);
+    top = `<h1><span lang="zh">${esc(E.done.title)}</span> is added</h1><p class="note">Everyone can see it in about a minute.${u.length ? ` ${u.length === 1 ? 'One line was' : u.length + ' lines were'} hard to hear, so ${u.length === 1 ? 'it lights' : 'they light'} up all at once: <span lang="zh">${u.map(l => esc(l.x)).join(' / ')}</span>` : ''}</p><div class="tools"><a class="solid" href="#${esc(E.done.id)}">Open the song</a><button class="soft" data-a="eagain">Add another</button></div>`;
+  } else top = `<h1>Add a song</h1><label class="drop${E.file ? ' has' : ''}"><input id="efile" type="file" accept=".mp3,.mp4,.webm,audio/mpeg"><b>${E.file ? esc(E.file.name) : 'Choose an MP3'}</b><span>${E.file ? 'Click to choose a different file' : 'or drop it here'}</span></label>
+  <label>Title<input id="etitle" value="${esc(E.title)}" maxlength="80"></label><label>Lyrics, one sung line per row<textarea id="etext">${esc(E.text)}</textarea></label><p class="note" id="enote">${easyNote()}</p>${E.error ? `<p class="bad" role="alert">${esc(E.error)}</p>` : ''}<button class="solid big" data-a="eadd">${E.made ? 'Try again' : E.odd ? 'They are right, add it anyway' : 'Add to the site'}</button>`;
+  m.innerHTML = `<div class="wrap" id="easy"><section class="add">${top}</section><section><h2>Your songs</h2><div id="elist"></div><button class="soft" data-a="ghoff">Lock this page</button></section></div>`;
+  easyList(); m.scrollTop = y;
+}
+const easyNote = () => { const s = known(E.title); return s && src(s) ? 'This song is already on the site. Adding it again replaces it.' : s && E.text ? 'The lyrics were already saved, so just check them.' : '' };
+function easyList() { const e = $('#elist'); if (e) e.innerHTML = all().map(s => `<div class="erow"><b lang="zh">${esc(s.title)}</b><small>${src(s) ? 'On the site' : 'Waiting for its MP3'}</small>${src(s) ? `<button data-a="open" data-id="${esc(s.id)}">Edit</button>` : `<button data-a="efill" data-id="${esc(s.id)}">Add MP3</button>`}<button class="danger" data-a="edel" data-id="${esc(s.id)}">Delete</button></div>`).join('') }
+function fill(s) { E.title = s.title; E.text = Timing.plain(s.lyrics || []) }
+async function easyPick(f) {
+  if (!f || E.step) return;
+  if (!/\.(mp3|mp4|webm)$/i.test(f.name)) return toast('Choose an MP3 file'); if (f.size > 25e6) return toast('This file is over 25 MB. Choose a smaller one.');
+  const a = new Audio(), u = URL.createObjectURL(f), ok = await new Promise(r => { a.onloadedmetadata = () => r(1); a.onerror = () => r(0); a.src = u }); URL.revokeObjectURL(u);
+  if (!ok) return toast('This file could not be read as audio');
+  E.file = f; E.made = null; E.odd = false; E.error = ''; const name = f.name.replace(/\.\w+$/, '').trim(), s = known(name);
+  if (!E.title.trim()) { if (s) fill(s); else E.title = name } drawEasy();
+}
+async function easyAdd() {
+  if (E.step) return; if (busy || saving) return toast('Wait until the other song is finished');
+  if (!E.file) return toast('Choose the MP3 first'); if (!E.title.trim()) return toast('Type the title'); const lines = Timing.parse(E.text).map(({ x, g }) => g ? { x, g } : { x }); if (!lines.length) return toast('Paste the lyrics');
+  const job = E, say = (step, part) => { job.step = step; job.part = part; busy = step; const e = $('#estep'); if (e) { e.textContent = step; $('#epart').value = part } };
+  E.error = ''; say('Getting ready', 0); drawEasy();
+  try {
+    if (!E.made) {
+      const { timeLyrics, supported } = await import('./listen.js');
+      if (!await supported()) throw new Error('This browser cannot listen to songs. Use Chrome or Edge on your computer.');
+      const r = await timeLyrics(await job.file.arrayBuffer(), lines, { onProgress: p => { if (p.fit != null && p.fit < FIT && !job.odd) { job.odd = true; throw new Error('These lyrics do not seem to belong to this MP3. Nothing was put online. Check the file and the lyrics.') } say(`${p.step}: ${Math.round(p.part * 100)}%`, p.part) } });
+      const old = known(job.title), was = [...old?.lyrics || []];
+      for (const l of r.lines) { const k = was.findIndex(o => o.x === l.x); if (k >= 0) { if (was[k].en) l.en = was[k].en; was.splice(k, 1) } }
+      const { isNew, ...fresh } = blank(); job.made = { ...(old || fresh), title: job.title.trim(), lyrics: r.lines, dur: r.dur, estimated: false };
+    }
+    say('Putting it on the site', 1); saving = true;
+    const s = job.made, gone = s.audio; s.audio = `audio/${s.id}-${Date.now().toString(36)}.${job.file.name.match(/\.(\w+)$/)[1].toLowerCase()}`; s.asset = '';
+    try { await putAll([[s.id, s]], 'songs', { add: [{ path: s.audio, file: job.file }], drop: [gone] }) } catch (e) { s.audio = gone; throw e }
+    localAudio[s.id] = URL.createObjectURL(job.file); E = { ...empty(), done: s };
+  } catch (e) { job.error = e?.message || 'Something went wrong. Try again.' }
+  job.step = ''; busy = ''; saving = false; nav(); if (view === 'manage' && !D) drawEasy(); else toast(E.done ? E.done.title + ' is added' : job.error);
+}
 let rev = 0, saving = false;
 let D = null, dirty = false, tap = false, ti = 0, armed = '', busy = '';
 const blank = () => ({ id: 's' + Date.now().toString(36), title: '', artist: 'erikleung2000', style: '', dur: 0, order: Math.max(0, ...all().map(s => s.order || 0)) + 1, audio: '', asset: '', source: '', titleEn: '', about: '', estimated: false, lyrics: [], isNew: true });
 const mark = () => { dirty = true; rev++; if (saving) return; const b = $('#esave'); if (b) { b.disabled = false; b.textContent = 'Save changes' } };
 function openSong(id) { if (dirty && armed !== 'leave' + id) { armed = 'leave' + id; return toast('Unsaved changes. Click again to discard them.') } armed = ''; dirty = false; tap = false; D = id ? structuredClone(song(id)) : blank(); D.lyrics ||= []; drawAdmin() }
 const status = s => !src(s) ? 'No audio' : !s.lyrics?.length ? 'No lyrics' : s.lyrics.some(l => l.t == null) ? 'Needs timing' : s.estimated ? 'Timing estimated' : s.lyrics.some(l => l.u) ? 'Lines to check: ' + s.lyrics.filter(l => l.u).length : 'Ready';
-function admSide() { const a = $('.adm aside'); if (a) a.innerHTML = `<h1>Manage songs</h1>${all().map(s => `<button class="pick" data-a="open" data-id="${esc(s.id)}" ${D?.id === s.id ? 'aria-current="true"' : ''}><span>${esc(s.title)}<small>${status(s)}</small></span></button>`).join('')}<button class="soft" data-a="new">${ic('plus')}New song</button><a class="pick" href="#queue">Queue and playlists</a>${GH.on && !LOCAL ? '<button class="pick" data-a="ghoff">Disconnect this browser</button>' : ''}` }
+function admSide() { const a = $('.adm aside'); if (a) a.innerHTML = `<h1>Manage songs</h1>${all().map(s => `<button class="pick" data-a="open" data-id="${esc(s.id)}" ${D?.id === s.id ? 'aria-current="true"' : ''}><span>${esc(s.title)}<small>${status(s)}</small></span></button>`).join('')}<button class="soft" data-a="new">${ic('plus')}New song</button><a class="pick" href="#queue">Queue and playlists</a>` }
 const audioNote = () => {
   if (localFile[D.id]) return 'This file is only on this computer so far. Save changes puts it on the site.';
   const has = src(D) ? 'Audio is on the site, ' + mmss(D.dur) + ' long. ' : 'No audio yet. ';
@@ -178,7 +228,7 @@ const audioNote = () => {
 };
 function drawAdmin() {
   if (!D) D = structuredClone(all()[0] || blank());
-  $('#main').innerHTML = `<div class="adm"><aside></aside><div class="ed"><header><h2>${esc(D.title || 'New song')}</h2>${D.isNew ? '' : btn('oup', 'up', 'Move song up') + btn('odown', 'down', 'Move song down') + '<button class="danger" data-a="del">Delete</button>'}<button class="solid" id="esave" data-a="esave" ${dirty ? '' : 'disabled'}>${dirty ? 'Save changes' : 'Saved'}</button></header>
+  $('#main').innerHTML = `<div class="adm"><aside></aside><div class="ed"><header>${easy() ? '<button class="soft" data-a="back">Back</button>' : ''}<h2>${esc(D.title || 'New song')}</h2>${D.isNew ? '' : btn('oup', 'up', 'Move song up') + btn('odown', 'down', 'Move song down') + '<button class="danger" data-a="del">Delete</button>'}<button class="solid" id="esave" data-a="esave" ${dirty ? '' : 'disabled'}>${dirty ? 'Save changes' : 'Saved'}</button></header>
   <div class="f"><label>Title<input id="ftitle" value="${esc(D.title)}"></label><label>Artist<input id="fartist" value="${esc(D.artist)}"></label><label>Style<input id="fstyle" value="${esc(D.style)}"></label><label>English title<input id="ftitleEn" value="${esc(D.titleEn)}"></label><label>About, one sentence<input id="fabout" value="${esc(D.about)}"></label></div>
   <section><h3>Audio</h3><p class="note" id="anote">${audioNote()}</p><input id="faudio" type="file" accept=".mp3,.mp4,.webm,audio/mpeg,video/mp4,video/webm" aria-label="Audio file"></section>
   <section><h3>Lyrics</h3><p class="note">One line per sung line, with a blank line between verses. Lines you leave unchanged keep their timing. LRC files with times can be pasted too.</p><textarea id="ftext" aria-label="Lyrics">${esc(Timing.plain(D.lyrics))}</textarea></section>
@@ -257,9 +307,12 @@ const A = {
   qrm(b) { queue.splice(b.dataset.i, 1); keep(); drawMain(true) }, qclear() { queue = []; keep(); drawMain() },
   qup(b) { const i = +b.dataset.i;[queue[i - 1], queue[i]] = [queue[i], queue[i - 1]]; keep(); drawMain(true) }, qdown(b) { const i = +b.dataset.i;[queue[i + 1], queue[i]] = [queue[i], queue[i + 1]]; keep(); drawMain(true) },
   async pldel() { if (twice('pl' + view, 'Click again to delete this playlist')) { await drop(view.slice(5)); location.hash = 'queue' } },
-  open: b => openSong(b.dataset.id), new: () => openSong(null), esave: saveSong, oup: () => move(-1), odown: () => move(1),
-  ghoff() { if (dirty) return toast('Save your changes first'); if (!twice('ghoff', 'Click again to remove the key from this browser')) return; GH.forget(); canEdit = false; D = null; drawMain() },
-  async del() { if (saving) return; if (!twice('del' + D.id, 'Click again to delete ' + D.title)) return; try { await put('songs', D.id, { ...song(D.id), removed: true }); queue = queue.filter(i => i !== D.id); keep(); D = null; dirty = false; drawAdmin(); toast('Deleted') } catch (e) { toast(e?.message || 'Could not delete') } },
+  open: b => openSong(b.dataset.id), new: () => easy() ? A.back() : openSong(null), eadd: easyAdd, eagain() { E = empty(); drawEasy() },
+  back() { if (dirty && !twice('back', 'Unsaved changes. Click again to discard them.')) return; dirty = tap = false; D = null; drawMain() },
+  efill(b) { if (E.step) return toast('Wait until the other song is finished'); const f = E.file; E = empty(); E.file = f; fill(song(b.dataset.id)); drawEasy(); $('#main').scrollTop = 0; if (!f) toast('Now choose its MP3') },
+  async edel(b) { const s = song(b.dataset.id); if (saving || E.step) return toast('Wait until the other song is finished'); if (!twice('del' + s.id, 'Click Delete again to remove ' + s.title)) return; saving = true; toast('Deleting…'); try { await putAll([[s.id, { ...s, removed: true }]]); queue = queue.filter(i => i !== s.id); keep(); if (E.done?.id === s.id) E = empty(); toast(s.title + ' is deleted') } catch (e) { toast(e?.message || 'Could not delete') } saving = false; drawMain() }, esave: saveSong, oup: () => move(-1), odown: () => move(1),
+  ghoff() { if (dirty) return toast('Save your changes first'); if (!twice('ghoff', 'Click again to lock. You will need your key to open it.')) return; GH.forget(); canEdit = false; E = empty(); D = null; drawMain() },
+  async del() { if (saving) return; if (!twice('del' + D.id, 'Click again to delete ' + D.title)) return; try { await put('songs', D.id, { ...song(D.id), removed: true }); queue = queue.filter(i => i !== D.id); keep(); D = null; dirty = false; easy() ? drawMain() : drawAdmin(); toast('Deleted') } catch (e) { toast(e?.message || 'Could not delete') } },
   tplay() { edAudio(); audio.paused ? begin() : audio.pause() },
   tap() { tap = !tap; if (tap) { ti = 0; edAudio(); audio.currentTime = 0; begin() } drawTimes(); document.activeElement?.blur() }, stamp: stampLine, listen,
   'all-': () => shiftAll(-.2), 'all+': () => shiftAll(.2),
@@ -272,13 +325,14 @@ function shiftAll(n) { D.lyrics.forEach((l, i) => { if (l.t != null) setT(i, l.t
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a]?.(b) });
 document.addEventListener('input', e => {
   const t = e.target, i = t.id;
-  if (i === 'seek') { seeking = true; t.style.setProperty('--v', t.value / 10 + '%'); $('#now').textContent = mmss(dur() * t.value / 1000) }
+  if (i === 'etitle' || i === 'etext') { E[i.slice(1)] = t.value; E.made = null; E.odd = false; $('#enote').textContent = easyNote(); const b = $('[data-a=eadd]'); b.textContent = 'Add to the site' }
+  else if (i === 'seek') { seeking = true; t.style.setProperty('--v', t.value / 10 + '%'); $('#now').textContent = mmss(dur() * t.value / 1000) }
 
   else if (/^f(title|artist|style|titleEn|about)$/.test(i)) { D[i.slice(1)] = t.value; mark() } else if (i === 'fen') { const E = t.value.split('\n'); D.lyrics.forEach((l, k) => { l.en = (E[k] || '').trim() }); mark() }
   else if (i === 'ftext') { const old = D.lyrics.slice(); D.lyrics = Timing.parse(t.value).map((l, k, arr) => { if (l.t != null) return l; let j = old.findIndex(o => o && o.x === l.x); if (j < 0 && arr.length === D.lyrics.length) j = k; const o = old[j]; if (o) { old[j] = null; for (const f of ['t', 'e', 'en', 'u']) if (o[f] != null) l[f] = o[f]; if (o.x === l.x) { if (o.c) l.c = o.c; if (o.py) l.py = o.py } else delete l.u } return l }); mark(); drawTimes() }
 });
 document.addEventListener('change', e => {
-  const t = e.target; if (t.id === 'seek') { audio.currentTime = dur() * t.value / 1000; seeking = false; scrollHold = 0 } else if (t.id === 'faudio') pickAudio(t.files[0]);
+  const t = e.target; if (t.id === 'seek') { audio.currentTime = dur() * t.value / 1000; seeking = false; scrollHold = 0 } else if (t.id === 'faudio') pickAudio(t.files[0]); else if (t.id === 'efile') easyPick(t.files[0]);
   else if (t.dataset.t) { const m = t.value.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); if (m) setT(+t.dataset.t, (+m[1] || 0) * 60 + +m[2]); showT(+t.dataset.t) }
 });
 document.addEventListener('submit', async e => { e.preventDefault(); if (e.target.id === 'ghkey') return connect(e.target); if (e.target.id === 'save') { const id = 'p' + Date.now().toString(36); try { await put('playlists', id, { name: $('#plname').value.trim(), songs: queue }); toast('Playlist saved'); $('#plname') && ($('#plname').value = '') } catch (x) { toast(x?.message || 'Could not save') } } });
@@ -287,6 +341,7 @@ document.addEventListener('keydown', e => {
   if (e.code === 'Space') { e.preventDefault(); if (e.repeat) return; tap ? stampLine() : toggle() }
   else if (e.key === 'ArrowRight' && e.target.type !== 'range') audio.currentTime += 5; else if (e.key === 'ArrowLeft' && e.target.type !== 'range') audio.currentTime -= 5;
 });
+document.addEventListener('dragover', e => { if ($('#easy')) e.preventDefault() }); document.addEventListener('drop', e => { if ($('#easy')) { e.preventDefault(); easyPick(e.dataTransfer.files[0]) } });
 document.addEventListener('keyup', e => { if (e.code === 'Space' && e.target.tagName === 'BUTTON') e.preventDefault() });
 for (const ev of ['wheel', 'touchmove']) document.addEventListener(ev, e => { if (e.target.closest?.('#words')) scrollHold = Date.now() + 5000 }, { passive: true });
 audio.addEventListener('timeupdate', tick); audio.addEventListener('loadedmetadata', () => { audio.playbackRate = speed; tick() });
@@ -299,7 +354,7 @@ const route = () => {
   drawMain();
 };
 addEventListener('hashchange', route);
-addEventListener('beforeunload', e => { if (dirty || saving) e.preventDefault() });
+addEventListener('beforeunload', e => { if (dirty || saving || E.step) e.preventDefault() });
 
 /* ---------- start ---------- */
 function refresh() { drawMain(true); if (!wantId) route() }

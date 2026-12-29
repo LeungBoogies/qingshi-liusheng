@@ -91,7 +91,7 @@ function match(units, heard) {
     }
     was = now;
   }
-  for (let i = n, j = m; i > 0 && j > 0;) { const b = B[i][j]; if (b === 0) { i--; j--; X[i].t = H[j].t; X[i].ok = alike(X[i], H[j]) >= .8 } else if (b === 1) i--; else j-- }
+  for (let i = n, j = m; i > 0 && j > 0;) { const b = B[i][j]; if (b === 0) { i--; j--; X[i].t = H[j].t; X[i].ok = alike(X[i], H[j]) >= .8; X[i].same = alike(X[i], H[j]) >= 2 } else if (b === 1) i--; else j-- }
   return X;
 }
 
@@ -155,6 +155,8 @@ async function work(bytes, lines, { onProgress = () => { } }) {
   let heard = [], n = 0; for (const s of clips) { onProgress({ step: 'Listening', part: n++ / clips.length }); heard.push(...await hear(pcm, s, CLIP, language)) }
   // Listen again around anything missed, with differently placed clips.
   let X = match(units, heard), used = 0;
+  // How many words sound exactly right on the first listen. Low means the lyrics belong to another song. Does not affect the timing.
+  onProgress({ step: 'Comparing with the lyrics', part: 1, fit: X.filter(x => x.same).length / X.length });
   for (const [before, len] of [[4, CLIP], [2, 14], [9, CLIP]]) for (const [a, b] of holes(X, dur)) {
     for (let s = a - before; s < b && used < RETAKES; s += len - 5) { onProgress({ step: 'Listening again to unclear parts', part: used++ / RETAKES }); heard.push(...await hear(pcm, s, len, language)) }
     X = match(units, heard);
