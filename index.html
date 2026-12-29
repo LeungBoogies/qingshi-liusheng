@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>青史留声</title>
+<meta name="claude:search" content="Learn to sing Chinese history songs. Each song opens with its lyrics, pinyin and English meaning, and characters change color as they are sung. Tap a line to hear it again, repeat a line, or slow the song down. Illustrated with the Song dynasty landscape scroll 千里江山图. Editors can manage songs, lyrics and timing. Also: karaoke, KTV, sing-along, lyrics player.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&family=Noto+Sans+SC:wght@400;500&display=swap">
+<link rel="stylesheet" href="look.css">
+</head>
+<body data-view="learn">
+<div id="app">
+  <nav id="side" aria-label="Songs">
+    <a class="brand" lang="zh" href="#">青史留声</a>
+    <div id="links"></div>
+    <div id="tools"></div>
+    <claude-share class="share"></claude-share>
+  </nav>
+  <main id="main" tabindex="-1"><p class="empty">Loading songs…</p></main>
+</div>
+<footer id="bar" aria-label="Player"></footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<audio id="audio" preload="metadata"></audio>
+<script src="timing.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
