@@ -17,17 +17,30 @@ let toastT; const toast = m => { const t = $('#toast'); t.textContent = m; t.cla
 /* ---------- data: songs.json is the published copy, the database holds edits on top of it ---------- */
 let base = [], docs = {}, lists = {}, canEdit = false, db = null, assets = null;
 // On this PC the page can edit. Add ?visitor to the address to see it as the public does.
-const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname) && location.search !== '?visitor', localAudio = {};
+const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname) && location.search !== '?visitor', localAudio = {}, localFile = {}, GH = self.GitHubSite;
 const all = () => { const m = {}; for (const s of base) m[s.id] = s; for (const k in docs) m[k] = docs[k]; return Object.values(m).filter(s => !s.removed).sort((a, b) => (a.order || 0) - (b.order || 0)) };
 const song = id => all().find(s => s.id === id);
 const src = s => !s ? '' : localAudio[s.id] || (/^[\w-]{16,64}$/.test(s.asset || '') ? '/_blob/' + s.asset : /^audio\/[\w.-]+$/.test(s.audio || '') ? s.audio : '');
 const ready = () => all().filter(s => src(s));
 async function put(col, id, data) {
   if (LOCAL) { (col === 'songs' ? docs : lists)[id] = data; mem.set('dev-' + col, col === 'songs' ? docs : lists); refresh(); return }
+  if (GH.on) return putAll([[id, data]], col);
   if (!db) throw new Error('Saving is not available here.');
   await db.doc(`${col}/${id}`).set(JSON.parse(JSON.stringify(data)));
 }
-async function drop(id) { if (LOCAL) { delete lists[id]; mem.set('dev-playlists', lists); refresh() } else await db.doc('playlists/' + id).delete() }
+// On GitHub: all changes in one commit, on top of the newest list. A removed song leaves the list and takes its audio along.
+let shown = '';
+async function putAll(items, col = 'songs', files = {}) {
+  const gone = items.filter(([, s]) => s?.removed).map(([, s]) => s.audio), names = items.map(([id, s]) => s?.title || s?.name || id).join(', ');
+  const r = await GH.save(`${gone.length || !items[0][1] ? 'Remove' : 'Update'} ${names}`, d => {
+    if (col === 'playlists') { d.lists ||= {}; for (const [id, l] of items) if (l) d.lists[id] = l; else delete d.lists[id]; return }
+    for (const [id, s] of items) { const i = d.songs.findIndex(x => x.id === id); if (s.removed) { if (i >= 0) d.songs.splice(i, 1) } else if (i >= 0) d.songs[i] = s; else d.songs.push(s) }
+  }, { add: files.add, drop: [...(files.drop || []), ...gone].filter(a => /^audio\/[\w.-]+$/.test(a || '')) });
+  base = r.data.songs; docs = {}; lists = r.data.lists || {}; shown = r.text;
+  if (cur && !song(cur)) { audio.pause(); cur = wantId = null; keep() }
+  GH.online(r.text).then(ok => { if (shown === r.text) toast(ok ? 'Your changes are online now' : 'Saved, but the site is slow to update. Look again in a few minutes.') });
+}
+async function drop(id) { if (GH.on && !LOCAL) return putAll([[id, null]], 'playlists'); if (LOCAL) { delete lists[id]; mem.set('dev-playlists', lists); refresh() } else await db.doc('playlists/' + id).delete() }
 
 /* ---------- the painting: every song has its own stretch of the scroll ---------- */
 const spot = s => { if (Number.isFinite(s?.pos)) return s.pos; let h = 7; for (const c of s?.id || 'x') h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 75 };
@@ -124,7 +137,7 @@ function nav() {
   $('#tools').innerHTML = canEdit ? `<a class="nav" href="#manage" ${view === 'manage' ? 'aria-current="page"' : ''}>Manage</a>` : '';
 }
 function drawMain(soft) {
-  nav(); document.body.dataset.view = view === 'learn' ? 'learn' : 'page'; if (view === 'learn') return drawLearn(soft); if (view === 'manage') { if (canEdit) { if (!soft || !$('.adm')) drawAdmin(); else admSide() } else $('#main').innerHTML = '<p class="empty">Only editors can manage songs.</p>'; return }
+  nav(); document.body.dataset.view = view === 'learn' ? 'learn' : 'page'; if (view === 'learn') return drawLearn(soft); if (view === 'manage') { if (canEdit) { if (!soft || !$('.adm')) drawAdmin(); else admSide() } else if (GH.repo) drawKey(); else $('#main').innerHTML = '<p class="empty">Only editors can manage songs.</p>'; return }
   const m = $('#main'), y = m.scrollTop;
   if (view === 'queue') {
     const q = queue.map(song), P = Object.entries(lists);
@@ -137,17 +150,37 @@ function drawMain(soft) {
 }
 
 /* ---------- manage ---------- */
+function drawKey() {
+  if ($('#ghkey')) return;
+  $('#main').innerHTML = `<div class="wrap"><h1>Manage songs</h1><p class="note">Only the owner of this site can change it. To add songs from this browser, connect it once with a GitHub key.</p>
+  <ol class="how"><li><a href="${esc(GH.keyPage)}" target="_blank" rel="noopener">Open the key page on GitHub</a>. The name and the permission are filled in.</li><li>Under Repository access, choose <b>Only select repositories</b> and pick <b>${esc(GH.repo.split('/')[1])}</b>.</li><li>Check that Contents says <b>Read and write</b>, then press Generate token.</li><li>Copy the key and paste it here.</li></ol>
+  <form id="ghkey"><label>GitHub key<input id="ghtoken" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required></label><button class="solid">Connect</button></form>
+  <p class="note">The key is kept in this browser and sent only to GitHub. Do this on your own computer only.</p></div>`;
+}
+async function connect(f) {
+  const b = $('button', f), k = $('#ghtoken'); b.disabled = true; b.textContent = 'Checking…';
+  try { await GH.connect(k.value); k.value = ''; await owner(); toast('Connected') } catch (e) { b.disabled = false; b.textContent = 'Connect'; toast(e?.message || 'Could not connect') }
+}
+// The owner edits the newest list on GitHub, which can be a minute ahead of the public page.
+async function owner() { const d = await GH.latest(); base = d.songs; lists = d.lists || {}; canEdit = true; refresh() }
+let rev = 0, saving = false;
 let D = null, dirty = false, tap = false, ti = 0, armed = '', busy = '';
 const blank = () => ({ id: 's' + Date.now().toString(36), title: '', artist: 'erikleung2000', style: '', dur: 0, order: Math.max(0, ...all().map(s => s.order || 0)) + 1, audio: '', asset: '', source: '', titleEn: '', about: '', estimated: false, lyrics: [], isNew: true });
-const mark = () => { dirty = true; const b = $('#esave'); if (b) { b.disabled = false; b.textContent = 'Save changes' } };
+const mark = () => { dirty = true; rev++; if (saving) return; const b = $('#esave'); if (b) { b.disabled = false; b.textContent = 'Save changes' } };
 function openSong(id) { if (dirty && armed !== 'leave' + id) { armed = 'leave' + id; return toast('Unsaved changes. Click again to discard them.') } armed = ''; dirty = false; tap = false; D = id ? structuredClone(song(id)) : blank(); D.lyrics ||= []; drawAdmin() }
 const status = s => !src(s) ? 'No audio' : !s.lyrics?.length ? 'No lyrics' : s.lyrics.some(l => l.t == null) ? 'Needs timing' : s.estimated ? 'Timing estimated' : s.lyrics.some(l => l.u) ? 'Lines to check: ' + s.lyrics.filter(l => l.u).length : 'Ready';
-function admSide() { const a = $('.adm aside'); if (a) a.innerHTML = `<h1>Manage songs</h1>${all().map(s => `<button class="pick" data-a="open" data-id="${esc(s.id)}" ${D?.id === s.id ? 'aria-current="true"' : ''}><span>${esc(s.title)}<small>${status(s)}</small></span></button>`).join('')}<button class="soft" data-a="new">${ic('plus')}New song</button><a class="pick" href="#queue">Queue and playlists</a>` }
+function admSide() { const a = $('.adm aside'); if (a) a.innerHTML = `<h1>Manage songs</h1>${all().map(s => `<button class="pick" data-a="open" data-id="${esc(s.id)}" ${D?.id === s.id ? 'aria-current="true"' : ''}><span>${esc(s.title)}<small>${status(s)}</small></span></button>`).join('')}<button class="soft" data-a="new">${ic('plus')}New song</button><a class="pick" href="#queue">Queue and playlists</a>${GH.on && !LOCAL ? '<button class="pick" data-a="ghoff">Disconnect this browser</button>' : ''}` }
+const audioNote = () => {
+  if (localFile[D.id]) return 'This file is only on this computer so far. Save changes puts it on the site.';
+  const has = src(D) ? 'Audio is on the site, ' + mmss(D.dur) + ' long. ' : 'No audio yet. ';
+  if (GH.on && !LOCAL) return has + 'Choose an MP3 to ' + (src(D) ? 'replace it.' : 'add it. If the lyrics are already in, timing starts by itself.');
+  return (localAudio[D.id] ? 'Using a file from this device. Only you can hear it. ' : has) + 'Choose an MP4 or WebM to add or replace it for everyone. An MP3 opens on this device only, for timing; send MP3s to Claude to put them on the site.';
+};
 function drawAdmin() {
   if (!D) D = structuredClone(all()[0] || blank());
   $('#main').innerHTML = `<div class="adm"><aside></aside><div class="ed"><header><h2>${esc(D.title || 'New song')}</h2>${D.isNew ? '' : btn('oup', 'up', 'Move song up') + btn('odown', 'down', 'Move song down') + '<button class="danger" data-a="del">Delete</button>'}<button class="solid" id="esave" data-a="esave" ${dirty ? '' : 'disabled'}>${dirty ? 'Save changes' : 'Saved'}</button></header>
   <div class="f"><label>Title<input id="ftitle" value="${esc(D.title)}"></label><label>Artist<input id="fartist" value="${esc(D.artist)}"></label><label>Style<input id="fstyle" value="${esc(D.style)}"></label><label>English title<input id="ftitleEn" value="${esc(D.titleEn)}"></label><label>About, one sentence<input id="fabout" value="${esc(D.about)}"></label></div>
-  <section><h3>Audio</h3><p class="note">${src(D) ? (localAudio[D.id] ? 'Using a file from this device. Only you can hear it.' : 'Audio is on the site, ' + mmss(D.dur) + ' long.') : 'No audio yet.'} Choose an MP4 or WebM to add or replace it for everyone. An MP3 opens on this device only, for timing; send MP3s to Claude to put them on the site.</p><input id="faudio" type="file" accept=".mp3,.mp4,.webm,audio/mpeg,video/mp4,video/webm" aria-label="Audio file"></section>
+  <section><h3>Audio</h3><p class="note" id="anote">${audioNote()}</p><input id="faudio" type="file" accept=".mp3,.mp4,.webm,audio/mpeg,video/mp4,video/webm" aria-label="Audio file"></section>
   <section><h3>Lyrics</h3><p class="note">One line per sung line, with a blank line between verses. Lines you leave unchanged keep their timing. LRC files with times can be pasted too.</p><textarea id="ftext" aria-label="Lyrics">${esc(Timing.plain(D.lyrics))}</textarea></section>
   <section><h3>English meaning</h3><p class="note">One line for each sung line, in the same order and without blank lines.</p><textarea id="fen" aria-label="English meaning">${esc(D.lyrics.map(l => l.en || '').join('\n'))}</textarea></section>
   <section><h3>Timing</h3><p class="note">${D.estimated ? 'These times are estimated from the audio. ' : ''}${CANLISTEN ? 'Time the lyrics listens to the song and finds when each word is sung. It takes a few minutes. ' : 'Word timing cannot run on this host. Send the song to Claude to have it timed. '}To do it by hand, press Tap along, then hit Space (or the Tap button) the moment each line starts. Fix single lines with the buttons beside them.</p><div class="tools" id="ttools"></div><div id="tlines"></div></section></div></div>`;
@@ -165,18 +198,35 @@ function stampLine() { if (!tap || ti >= D.lyrics.length) return; const l = D.ly
 let admLit = -1;
 function admPaint() { if (!D || wantId !== src(D)) return; let k = -1; D.lyrics.forEach((l, i) => { if (l.t != null && l.t <= audio.currentTime) k = i }); if (k !== admLit || !$('.tl.cur')) { $('.tl.cur')?.classList.remove('cur'); $(`.tl[data-l="${k}"]`)?.classList.add('cur'); admLit = k } }
 async function saveSong() {
-  if (!D.title.trim()) return toast('Give the song a title first');
-  const b = $('#esave'), s = structuredClone(D); delete s.isNew; b.disabled = true; b.textContent = 'Saving…';
-  if (s.lyrics.some(l => !l.py && /[\u4e00-\u9fff]/.test(l.x))) try { const { reading } = await import('./listen.js'); for (const l of s.lyrics) if (!l.py) l.py = await reading(l.x) } catch { }
-  try { await put('songs', s.id, s); dirty = false; const fresh = D.isNew; delete D.isNew; docs[s.id] = s; if (fresh) drawAdmin(); else { b.textContent = 'Saved'; $('.ed h2').textContent = s.title; admSide() } toast('Saved') } catch (e) { mark(); toast(e?.message || 'Could not save. Try again.') }
+  if (saving) return; if (!D.title.trim()) return toast('Give the song a title first');
+  const gh = GH.on && !LOCAL; if (gh && busy) return toast('Wait until the timing is finished, then save');
+  if (gh && src(D) && D.lyrics.some(l => l.t == null) && !twice('untimed' + D.id, 'Some lines have no timing yet. Click again to put the song online anyway.')) return;
+  const at = D, was = rev, s = structuredClone(D), f = localFile[s.id], b = $('#esave'), old = s.audio; delete s.isNew; saving = true; b.disabled = true; b.textContent = 'Saving…';
+  let ok = false;
+  try {
+    if (s.lyrics.some(l => !l.py && /[\u4e00-\u9fff]/.test(l.x))) try { const { reading } = await import('./listen.js'); for (const l of s.lyrics) if (!l.py) l.py = await reading(l.x) } catch { }
+    if (gh) {
+      // A new name each time, so nobody keeps hearing the old file from their browser's cache.
+      if (f) { s.audio = `audio/${s.id}-${Date.now().toString(36)}.${f.name.match(/\.(mp3|mp4|webm)$/i)[1].toLowerCase()}`; s.asset = '' }
+      await putAll([[s.id, s]], 'songs', f ? { add: [{ path: s.audio, file: f }], drop: [old] } : {});
+      at.audio = s.audio; at.asset = s.asset; if (f && localFile[s.id] === f) delete localFile[s.id];
+    } else { await put('songs', s.id, s); docs[s.id] = s }
+    ok = true;
+  } catch (e) { toast(e?.message || 'Could not save. Try again.') }
+  saving = false; if (D !== at) { if (ok) { nav(); admSide() } return }
+  if (ok) { const fresh = D.isNew; delete D.isNew; dirty = rev !== was; if (view === 'manage') { if (fresh && !dirty) drawAdmin(); else { $('.ed h2').textContent = D.title; const n = $('#anote'); if (n) n.textContent = audioNote(); admSide() } } nav(); toast(gh ? 'Saved. It will be online in about a minute.' : 'Saved') }
+  const e = $('#esave'); if (e) { e.disabled = !dirty; e.textContent = dirty ? 'Save changes' : 'Saved' }
 }
 async function pickAudio(f) {
-  if (!f) return; const probe = new Audio(), u = URL.createObjectURL(f); probe.src = u;
+  if (!f) return; const at = D, gh = GH.on && !LOCAL;
+  if (gh && !/\.(mp3|mp4|webm)$/i.test(f.name)) return toast('Choose an MP3, MP4 or WebM file');
+  if (gh && f.size > 25e6) return toast('This file is over 25 MB. Choose a smaller one.');
+  const probe = new Audio(), u = URL.createObjectURL(f); probe.src = u;
   const d = await new Promise(r => { probe.onloadedmetadata = () => r(probe.duration); probe.onerror = () => r(0) });
   if (!d || !Number.isFinite(d)) return toast('This file could not be read as audio');
-  D.dur = +d.toFixed(2);
+  if (D !== at) return; D.dur = +d.toFixed(2);
   if (/mp4|webm/.test(f.type) && assets) { toast('Uploading…'); try { const r = await assets.upload(f); D.asset = r.id; delete localAudio[D.id]; toast('Uploaded. Save to publish it.') } catch (e) { return toast(e?.message || 'Upload failed') } }
-  else { localAudio[D.id] = u; toast('Opened on this device for timing') }
+  else { localAudio[D.id] = u; if (gh) localFile[D.id] = f; toast(gh && !D.lyrics.length ? 'Now paste the lyrics, then press Time the lyrics' : 'Opened on this device for timing') }
   if (!D.title) D.title = f.name.replace(/\.\w+$/, ''); mark(); drawAdmin(); if (CANLISTEN && D.lyrics.length) listen();
 }
 // Word timing by the module in listen.js. Claude's own hosting blocks the speech model, so there it is not offered.
@@ -192,7 +242,7 @@ async function listen() {
   } catch (e) { toast('Could not time the lyrics: ' + (e?.message || 'unknown error')) }
   busy = ''; drawTimes(); admSide();
 }
-async function move(n) { const S = all(), i = S.findIndex(s => s.id === D.id), o = S[i + n]; if (!o) return; if (dirty) return toast('Save your changes first'); const a = S[i].order, b = o.order; try { await put('songs', D.id, { ...S[i], order: b }); await put('songs', o.id, { ...o, order: a }); D.order = b } catch (e) { toast(e?.message || 'Could not move') } }
+async function move(n) { const S = all(), i = S.findIndex(s => s.id === D.id), o = S[i + n]; if (!o) return; if (dirty) return toast('Save your changes first'); const a = S[i].order, b = o.order; if (saving) return; saving = true; try { const one = { ...S[i], order: b }, two = { ...o, order: a }; if (GH.on && !LOCAL) { await putAll([[one.id, one], [two.id, two]]); admSide(); toast('Moved. It will be online in about a minute.') } else { await put('songs', one.id, one); await put('songs', two.id, two) } D.order = b } catch (e) { toast(e?.message || 'Could not move') } saving = false }
 
 /* ---------- events ---------- */
 const twice = (key, msg) => armed === key ? (armed = '', true) : (armed = key, toast(msg), false);
@@ -208,7 +258,8 @@ const A = {
   qup(b) { const i = +b.dataset.i;[queue[i - 1], queue[i]] = [queue[i], queue[i - 1]]; keep(); drawMain(true) }, qdown(b) { const i = +b.dataset.i;[queue[i + 1], queue[i]] = [queue[i], queue[i + 1]]; keep(); drawMain(true) },
   async pldel() { if (twice('pl' + view, 'Click again to delete this playlist')) { await drop(view.slice(5)); location.hash = 'queue' } },
   open: b => openSong(b.dataset.id), new: () => openSong(null), esave: saveSong, oup: () => move(-1), odown: () => move(1),
-  async del() { if (!twice('del' + D.id, 'Click again to delete ' + D.title)) return; try { await put('songs', D.id, { ...song(D.id), removed: true }); queue = queue.filter(i => i !== D.id); keep(); D = null; dirty = false; drawAdmin(); toast('Deleted') } catch (e) { toast(e?.message || 'Could not delete') } },
+  ghoff() { if (dirty) return toast('Save your changes first'); if (!twice('ghoff', 'Click again to remove the key from this browser')) return; GH.forget(); canEdit = false; D = null; drawMain() },
+  async del() { if (saving) return; if (!twice('del' + D.id, 'Click again to delete ' + D.title)) return; try { await put('songs', D.id, { ...song(D.id), removed: true }); queue = queue.filter(i => i !== D.id); keep(); D = null; dirty = false; drawAdmin(); toast('Deleted') } catch (e) { toast(e?.message || 'Could not delete') } },
   tplay() { edAudio(); audio.paused ? begin() : audio.pause() },
   tap() { tap = !tap; if (tap) { ti = 0; edAudio(); audio.currentTime = 0; begin() } drawTimes(); document.activeElement?.blur() }, stamp: stampLine, listen,
   'all-': () => shiftAll(-.2), 'all+': () => shiftAll(.2),
@@ -230,7 +281,7 @@ document.addEventListener('change', e => {
   const t = e.target; if (t.id === 'seek') { audio.currentTime = dur() * t.value / 1000; seeking = false; scrollHold = 0 } else if (t.id === 'faudio') pickAudio(t.files[0]);
   else if (t.dataset.t) { const m = t.value.match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/); if (m) setT(+t.dataset.t, (+m[1] || 0) * 60 + +m[2]); showT(+t.dataset.t) }
 });
-document.addEventListener('submit', async e => { e.preventDefault(); if (e.target.id === 'save') { const id = 'p' + Date.now().toString(36); try { await put('playlists', id, { name: $('#plname').value.trim(), songs: queue }); toast('Playlist saved'); $('#plname') && ($('#plname').value = '') } catch (x) { toast(x?.message || 'Could not save') } } });
+document.addEventListener('submit', async e => { e.preventDefault(); if (e.target.id === 'ghkey') return connect(e.target); if (e.target.id === 'save') { const id = 'p' + Date.now().toString(36); try { await put('playlists', id, { name: $('#plname').value.trim(), songs: queue }); toast('Playlist saved'); $('#plname') && ($('#plname').value = '') } catch (x) { toast(x?.message || 'Could not save') } } });
 document.addEventListener('keydown', e => {
   if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName) && e.target.type !== 'range') return;
   if (e.code === 'Space') { e.preventDefault(); if (e.repeat) return; tap ? stampLine() : toggle() }
@@ -248,17 +299,18 @@ const route = () => {
   drawMain();
 };
 addEventListener('hashchange', route);
-addEventListener('beforeunload', e => { if (dirty) e.preventDefault() });
+addEventListener('beforeunload', e => { if (dirty || saving) e.preventDefault() });
 
 /* ---------- start ---------- */
 function refresh() { drawMain(true); if (!wantId) route() }
 async function start(saved) {
   document.title = SITE;
-  try { base = (await (await fetch('songs.json')).json()).songs } catch { $('#main').innerHTML = '<p class="empty">The song list could not be loaded. Reload the page to try again.</p>'; return }
+  try { const d = await (await fetch('songs.json', { cache: 'no-cache' })).json(); base = d.songs; lists = d.lists || {} } catch { $('#main').innerHTML = '<p class="empty">The song list could not be loaded. Reload the page to try again.</p>'; return }
   if (LOCAL) { canEdit = true; docs = mem.get('dev-songs', {}); lists = mem.get('dev-playlists', {}) }
   if (saved?.D) { D = saved.D; dirty = true }
   drawBar(); route();
   const frame = () => { if (view === 'learn') paint(); else if (view === 'manage') admPaint(); requestAnimationFrame(frame) }; requestAnimationFrame(frame);
+  if (GH.on && !LOCAL) owner().catch(e => { if (e.status === 401) { GH.forget(); drawMain() } toast(e?.message || 'GitHub could not be reached') });
   if (LOCAL || !self.claude?.use) return;
   claude.use('db').then(d => {
     if (!d) return; db = d; const gate = () => { canEdit = !!(db && assets) };
