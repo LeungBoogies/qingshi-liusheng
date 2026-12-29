@@ -20,7 +20,7 @@ const RATE = 16000, CLIP = 28, STEP = 22, RETAKES = 12;
 const HAN = /[\u4e00-\u9fff]/;
 
 // Names and old words the pinyin library reads wrongly: [text, position of the character, reading]. Add more here.
-const READINGS = [['可汗', 0, 'kè'], ['可汗', 1, 'hán'], ['大汗', 1, 'hán'], ['称汗', 1, 'hán'], ['汗位', 0, 'hán'], ['合同披', 1, 'tóng'], ['挨饿', 0, 'ái'], ['亭长', 1, 'zhǎng'], ['改唐为周', 2, 'wéi'], ['术赤', 0, 'zhú'], ['拔都', 1, 'dū'], ['今朝', 1, 'zhāo'], ['一朝卸', 1, 'zhāo'], ['蛮降', 1, 'xiáng']];
+const READINGS = [['可汗', 0, 'kè'], ['可汗', 1, 'hán'], ['大汗', 1, 'hán'], ['称汗', 1, 'hán'], ['汗位', 0, 'hán'], ['合同披', 1, 'tóng'], ['挨饿', 0, 'ái'], ['亭长', 1, 'zhǎng'], ['改唐为周', 2, 'wéi'], ['术赤', 0, 'zhú'], ['拔都', 1, 'dū'], ['今朝', 1, 'zhāo'], ['一朝卸', 1, 'zhāo'], ['蛮降', 1, 'xiáng'], ['宁负', 0, 'nìng'], ['为我用', 0, 'wéi'], ['愿为', 1, 'wéi']];
 // Pinyin for one line, one entry per sung piece.
 export async function reading(text) { pinyin ||= (await import(PINYIN)).pinyin; return read(text) }
 function read(text) {
